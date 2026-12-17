@@ -1,0 +1,33 @@
+{
+  "name": "dsh-paladin",
+  "version": "1.4.0",
+  "private": false,
+  "description": "dsh-Paladin：DeepSeek Harness 纯后端、LLM 驱动审查的自动修复插件。覆盖全 agent 平面与任务执行期故障，审查 → 分析 → 确认 → 执行 → 复核 → 回滚；自带 token 预算控制。",
+  "keywords": ["deepseek-harness", "dsh", "plugin", "paladin", "autofix", "self-healing"],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./lib/*": "./lib/*"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check lib/service.js && node --check lib/scanner.js && node --check lib/executors.js && node --check lib/llm-review.js && node --check lib/runtime-guard.js && node --check lib/tools.js && node --check lib/http.js && node --check lib/util.js"
+  }
+}

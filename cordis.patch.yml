@@ -1,0 +1,26 @@
+- insert:
+    - id: dsh-paladin
+      name: 'dsh-paladin'
+      config:
+        intervalMinutes: 120
+        autoConfirmLow: true
+        autoConfirmContainment: true
+        watch: true
+        debounceMs: 3000
+        deep: false
+        llm:
+          enabled: true
+          autoConfirm: false
+          minConfidence: 0.85
+          timeoutMs: 120000
+          maxTokens: 8192
+          maxEvidenceChars: 72000
+          cacheMinutes: 150
+          maxCallsPerHour: 6
+          maxCallsPerDay: 30
+        runtime:
+          enabled: true
+          windowMinutes: 30
+          toolErrorThreshold: 3
+          requestErrorThreshold: 3
+          debounceMs: 8000

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-Paladin",
+    "description": "Backend-only LLM-driven self-healing plugin dsh-Paladin for DSH. Watches file changes and gathers evidence across the whole agent plane (profiles, third-party bundles, cordis/home patches, MCP connectors, agent presets, skills, JSON configs). The review verdict comes from the agent's own default LLM via host ctx.llm.stream; mechanical rules serve only as evidence and execution safety. LLM-proposed repairs use a whitelist and require confirmation, with backup, verification and rollback. Includes a runtime sentinel that observes task-execution errors (agent/model/compaction/tool), triggers LLM diagnosis and a health score, plus coverage of prompt-inject, soul, memories, AGENTS instructions, legacy plugins, and real-import smoke checks in deep mode. Built-in call budget, long cache and evidence budget balance capability against token cost. Tools and HTTP API only, no frontend."
+  }
+}
