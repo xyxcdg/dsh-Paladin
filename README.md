@@ -118,8 +118,8 @@ HTTP：`GET /dsh-autofix/api/status`；`POST /dsh-autofix/api/{audit,plan,confir
 
 ## 九、安装 / 测试 / 验证
 
-- 源码目录：`C:\Users\33848\.deepseekharness\dsh-Paladin`；`install_bundle` 指向该目录即可（已装入 C 端 desktop profile）。
-- 仓库：https://github.com/xyxcdg/dsh-Paladin
+- 源码目录：`C:\Users\33848\.deepseekharness\dsh-Paladin`；本地开发可用 `install_bundle` 指向该目录安装。C 端 desktop 目前仍运行旧名 `@local/dsh-autofix` 的开发实例（独立于本仓库）；迁移到 `dsh-paladin` 时先卸旧再装新，避免工具名与 HTTP 路由冲突。
+- 仓库：https://github.com/xyxcdg/dsh-Paladin （public，main）
 - U 盘便携安装：`E:\DSH\2-数据\.dsh\profiles\desktop\node_modules\dsh-paladin`，维护工具与安装脚本随盘在 `E:\DSH\4-维护工具\dsh-Paladin\`。U 盘运行时需要以磁盘上实际存在的盘符为准（脚本用 `$PSScriptRoot` 推导，不写死盘符）。
 - 语法检查：`npm run check`（等价逐文件 `node --check`）。
 - 隔离夹具测试：`ELECTRON_RUN_AS_NODE=1 "<DeepSeek Harness.exe>" test/run.mjs` —— 当前 **22/22 通过**（v1.4 新增使用量跨重试累加、LLM 预算闸超限跳过但机械 findings 保留、默认边界断言）：机械/agent 平面、自动止损与回滚（含 Windows junction）、LLM 证据脱敏与发现合并、越权修复拒绝、LLM 修复确认边界（autoConfirm false/true）、LLM 失败降级、`createHostLlmCaller` 走 `agentDefaultModel` + `ctx.llm.stream`；v1.3 新增运行期聚合与健康分、宿主事件哨兵（agent/error、request-error waterfall 必须调用 next()、compaction 错误、tools/result 错误、忽略 autofix_* 防递归）、prompt-inject/soul/AGENTS/旧插件证据、真实 import 冒烟抓出 `does-not-exist.js` 断链。
