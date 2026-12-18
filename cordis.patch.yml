@@ -10,14 +10,14 @@
         deep: false
         llm:
           enabled: true
-          autoConfirm: false
+          autoConfirm: true
           minConfidence: 0.85
           timeoutMs: 120000
           maxTokens: 8192
           maxEvidenceChars: 72000
           cacheMinutes: 150
-          maxCallsPerHour: 6
-          maxCallsPerDay: 30
+          maxCallsPerHour: 30
+          maxCallsPerDay: 300
           agentRepair: true
           agentRepairMaxFileBytes: 262144
         runtime:

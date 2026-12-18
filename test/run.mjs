@@ -812,6 +812,8 @@ await checkAsync('agent-repair: LLM 代理修复接受整个 agent 范围的文�
   // 默认值：agentRepair 默认开启
   assert.equal(normalizeConfig({}).llm.agentRepair, true);
   assert.equal(normalizeConfig({}).llm.agentRepairMaxFileBytes, 262144);
+  assert.equal(normalizeConfig({}).llm.autoConfirm, true);
+  assert.equal(normalizeConfig({ llm: { autoConfirm: false } }).llm.autoConfirm, false);
 });
 
 await checkAsync('agent-repair: confirm→execute 应用 edits/content 并 rollback 原样恢复', async () => {

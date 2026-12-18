@@ -21,7 +21,7 @@
 |---|---|---|
 | 审查 | `autofix_audit` / `POST /api/audit` | 采集证据（profile、第三方 bundle、cordis.patch.yml、home 补丁、MCP、agent 预设、技能库、JSON 配置、状态文件）→ 机械证据扫描 → 调 agent 默认 LLM 语义审查 → 合并、排序、生成 `auditId` 与完整报告 |
 | 分析 | `autofix_plan` / `POST /api/plan` | 把 finding 的 `repair` 变成动作：规则、风险（low/medium）、来源（llm/mechanical）、是否可策略确认、目标与参数；生成待确认计划 `planId`。同一批待办自动复用未完成计划，避免 watcher 触发时刷重复计划 |
-| 确认 | `autofix_confirm` / `POST /api/confirm` | 逐项 `approve`/`reject`。未确认的动作不执行。机械的 `low` 与确定性止损项可按策略自动确认；**LLM 提出的修复默认必须显式确认**（只有 `llm.autoConfirm:true` 且 `confidence ≥ minConfidence` 才走策略自动确认）；`engines.dsh` 不符这类"软风险"始终需显式确认 |
+| 确认 | `autofix_confirm` / `POST /api/confirm` | 逐项 `approve`/`reject`。未确认的动作不执行。机械的 `low` 与确定性止损项可按策略自动确认；**LLM 提出的修复默认走策略自动确认**（`llm.autoConfirm:true` 且 `confidence ≥ minConfidence` → 自动确认执行；把 `llm.autoConfirm` 设 false 可回到逐条确认）；`engines.dsh` 不符这类"软风险"始终需显式确认 |
 | 执行 | `autofix_execute` / `POST /api/execute` | 只跑已确认且未完成动作：执行前按当前磁盘重新校验 → 备份原文件到 `DSH_HOME/dsh-paladin/backups/<planId>/` → 原子写入 → 写后验证；验证失败自动还原该动作；最后重跑审查给出残余问题。`dryRun:true` 只预演不写盘 |
 | 回滚 | `autofix_rollback` / `POST /api/rollback` | 按执行时备份倒序恢复并校验 SHA256 / 符号链接目标；执行后文件又被改过则报 `conflict`，`force:true` 才覆盖。损坏技能/预设清单、悬空 junction、追加的补丁行都能原字节回滚 |
 
@@ -81,11 +81,11 @@ v1.5 起，此类语义修复（模型路由/窗口参数/上下文压缩策略�
           temperature: 0.1
           maxEvidenceChars: 72000      # 证据字符预算（超出按优先级截断；关键配置/运行期/技能清单优先）
           cacheMinutes: 150            # 相同证据哈希缓存时间（≥ 周期，稳态无变化免调用）
-          maxCallsPerHour: 6           # LLM 调用硬预算/小时（缓存命中不计）
-          maxCallsPerDay: 30           # LLM 调用硬预算/24h
+          maxCallsPerHour: 30          # LLM 调用硬预算/小时（缓存命中不计）
+          maxCallsPerDay: 300          # LLM 调用硬预算/24h
           agentRepair: true            # v1.5：允许 LLM 代理修复（agent-repair，覆盖整个 agent 及其相关文件）
           agentRepairMaxFileBytes: 262144 # 单个被代理修复文件的大小上限（字节）
-          autoConfirm: false           # true=置信度达标的 LLM 修复可被策略自动确认执行
+          autoConfirm: true            # 默认 true：置信度达标的 LLM 修复自动确认执行（设 false 回到逐条确认）
           minConfidence: 0.8           # autoConfirm 的最低置信度（部署配置里为 0.85）
           includeLogs: false
         runtime:
@@ -101,7 +101,7 @@ v1.5 起，此类语义修复（模型路由/窗口参数/上下文压缩策略�
 **自动确认边界**
 - 机械 `low`（去 BOM、去重）与机械确定性止损（引用缺失包的补丁行、缺失脚本的 MCP 行、损坏技能/预设清单、悬空链接、从有效备份恢复）：`autoConfirmLow`/`autoConfirmContainment` 为真时自动确认执行。
 - 机械软风险（`engines.dsh` 不含当前宿主）：显式确认。
-- LLM 提出的修复：仅当 `llm.autoConfirm:true` 且 `confidence ≥ llm.minConfidence` 时策略确认；默认 `false`，等待显式确认。
+- LLM 提出的修复：默认 `llm.autoConfirm:true`，`confidence ≥ llm.minConfidence` 时走策略自动确认并执行（整条链 audit→plan→confirm→execute 自动完成）；设 `llm.autoConfirm:false` 则回到逐条显式确认。
 
 ## 六、自动化触发
 
