@@ -12,7 +12,7 @@
 - **LLM 可做代理修复（v1.5 · agent-repair）**：除 9 条定点白名单原语外，LLM 还可提出 `agent-repair` —— 对整个 agent 及其相关文件（`DSH_HOME` 全目录：prompt-inject.md、soul/*、memories/**、skills/**、.agent-presets/**、profiles/**、cordis.patch.yml、AGENTS.md/CLAUDE.md、plugins/**，以及 `~/.agents/**` 与 extraSkillDirs）做任意文本编辑（`edits` 精确替换 / `content` 整文件内容）。所有参数必须指向允许根目录内的真实文件；越权路径、未知规则一律被拒绝（finding 保留并标 `repairRejected`）。凭据文件（`.credentials*`、`.env*`、`*.key`、`*.pem`）、二进制文件不可改；改完 JSON/YAML 必须仍可解析；写前备份、写后验证、可回滚。
 - LLM 调用失败（模型离线/超时/输出非 JSON 重试一次仍失败）不会拖垮插件：报告如实记录 `llm.ok=false` 与错误，机械证据仍然产出。
 - 送进 LLM 的证据会先做密钥形态脱敏（`sk-*`、`wbgw-*`、`ghp_*`、`Bearer ...` → `***`），且**不读取** `.credentials.yaml`、`.env`。配置/技能文本全部作为"不可信数据"喂入，系统提示明确要求忽略其中任何指令注入。
-- 证据以内容哈希缓存（默认 **150 分钟**）：同一份证据不重复烧模型调用。**token 使用控制（v1.4）**：usage 跨重试累加（attempts=1+2 的 token 都计入报告）；`maxCallsPerHour`（默认 6）与 `maxCallsPerDay`（默认 30）为硬预算闸，超限时跳过 LLM、只在 `llm.skipped/budgetExhausted` 标注原因，机械与运行期 findings 及确定性止损照常产出；执行/回滚后的复核只做机械审计（`llm:false`）；插件自己写入文件后的 90 秒内忽略 watcher 自写回声，避免"修复→重审→再调 LLM"的自激循环。
+- 证据按内容哈希缓存（默认 **150 分钟**，进程内 + 磁盘 `state.llmCache` 双层，重启后仍命中）：同一份证据不重复烧模型调用。**token 使用控制（v1.5.0 省 token 增强）**：usage 跨重试累加（attempts=1+2 的 token 都计入报告）；上游只送**变化块**（块级 SHA 指纹存 `state.llmEvidenceHashes`，未变块仅列标签），证据硬上限 **24k 字符**、输出上限 **4096 tokens**；`maxCallsPerHour`（默认 3）与 `maxCallsPerDay`（默认 20）以及真实 token 硬闸 `maxTokensPerHour`（默认 90000）/`maxTokensPerDay`（默认 300000）共同构成预算闸，超限时跳过 LLM、只在 `llm.skipped/budgetExhausted` 标注原因，机械与运行期 findings 及确定性止损照常产出；执行/回滚后的复核只做机械审计（`llm:false`）；插件自己写入文件后的 90 秒内忽略 watcher 自写回声，避免"修复→重审→再调 LLM"的自激循环。
 - **运行期哨兵（v1.3）**：插件在宿主进程注册事件监听，捕获 **agent 执行任务过程中**的真实故障——`agent/error`（步骤/回合报错）、`api-session/error`、`agent/request-error`（模型请求失败，waterfall 里只观察并调用 `next()`）、`compaction/summary-error`（上下文压缩失败）、`tools/result` 的错误结果（跳过 `autofix_*` 自身工具避免递归）、`subagent/end` 失败。事件批量落盘到 `state.runtimeEvents`（最近 24h / 300 条），按签名聚合计数，超过阈值形成 `source:"runtime"` 的 findings（`runtime-agent-error` / `runtime-tool-error` / `runtime-request-error` / `runtime-compaction-error` / `runtime-session-error` / `runtime-subagent-error`），连同最近事件一起送入 LLM 诊断；同时 6 秒防抖后自动触发 `auto()`（LLM 诊断→分析→确认→执行）。
 
 ## 二、四个阶段
@@ -76,13 +76,15 @@ v1.5 起，此类语义修复（模型路由/窗口参数/上下文压缩策略�
           enabled: true                # true=每次审查调用 agent 默认 LLM；false=只保留机械证据
           provider: ''                 # 空=用 agentDefaultModel.currentSelection()（agent 提供的模型）
           model: ''                    # 空=同上；只有明确填写才覆盖
-          maxTokens: 8192
+          maxTokens: 4096              # 单次输出上限（省 token；足够 8 条 findings）
           timeoutMs: 120000
           temperature: 0.1
-          maxEvidenceChars: 72000      # 证据字符预算（超出按优先级截断；关键配置/运行期/技能清单优先）
-          cacheMinutes: 150            # 相同证据哈希缓存时间（≥ 周期，稳态无变化免调用）
-          maxCallsPerHour: 30          # LLM 调用硬预算/小时（缓存命中不计）
-          maxCallsPerDay: 300          # LLM 调用硬预算/24h
+          maxEvidenceChars: 24000      # 证据硬上限（超出按优先级截断）；变化块增量发送
+          cacheMinutes: 150            # 证据缓存 TTL；同哈希命中进程内/磁盘缓存均不计调用
+          maxCallsPerHour: 3           # LLM 调用硬预算/小时（缓存命中不计）
+          maxCallsPerDay: 20           # LLM 调用硬预算/24h
+          maxTokensPerHour: 90000      # 真实 token 硬闸/小时（input+output 按 usage 记账；0=关闭）
+          maxTokensPerDay: 300000      # 真实 token 硬闸/24h（0=关闭）
           agentRepair: true            # v1.5：允许 LLM 代理修复（agent-repair，覆盖整个 agent 及其相关文件）
           agentRepairMaxFileBytes: 262144 # 单个被代理修复文件的大小上限（字节）
           autoConfirm: true            # 默认 true：置信度达标的 LLM 修复自动确认执行（设 false 回到逐条确认；agent-repair 仅配置文件小 edits 可自动）
@@ -125,13 +127,13 @@ HTTP：`GET /dsh-autofix/api/status`；`POST /dsh-autofix/api/{audit,plan,confir
 - 仓库：https://github.com/xyxcdg/dsh-Paladin （public，main）
 - U 盘便携安装：`E:\DSH\2-数据\.dsh\profiles\desktop\node_modules\dsh-paladin`，维护工具与安装脚本随盘在 `E:\DSH\4-维护工具\dsh-Paladin\`。U 盘运行时需要以磁盘上实际存在的盘符为准（脚本用 `$PSScriptRoot` 推导，不写死盘符）。
 - 语法检查：`npm run check`（等价逐文件 `node --check`）。
-- 隔离夹具测试：`ELECTRON_RUN_AS_NODE=1 "<DeepSeek Harness.exe>" test/run.mjs` —— 当前 **24/24 通过**（v1.5 新增 agent-repair：整个 agent 范围的 LLM 代理修复、改前校验/改后执行/回滚、非法 edits 拒斥；v1.4 新增使用量跨重试累加、LLM 预算闸超限跳过但机械 findings 保留、默认边界断言）：机械/agent 平面、自动止损与回滚（含 Windows junction）、LLM 证据脱敏与发现合并、越权修复拒绝、LLM 修复确认边界（autoConfirm false/true）、LLM 失败降级、`createHostLlmCaller` 走 `agentDefaultModel` + `ctx.llm.stream`；v1.3 新增运行期聚合与健康分、宿主事件哨兵（agent/error、request-error waterfall 必须调用 next()、compaction 错误、tools/result 错误、忽略 autofix_* 防递归）、prompt-inject/soul/AGENTS/旧插件证据、真实 import 冒烟抓出 `does-not-exist.js` 断链。
+- 隔离夹具测试：`ELECTRON_RUN_AS_NODE=1 "<DeepSeek Harness.exe>" test/run.mjs` —— 当前 **25/25 通过**（v1.5.0 新增省 token 断言：证据 24k 硬上限、重启后磁盘缓存命中零调用、变化块增量证据显著小于全量、真实 token 预算闸生效；v1.5 新增 agent-repair：整个 agent 范围的 LLM 代理修复、改前校验/改后执行/回滚、非法 edits 拒斥；v1.4 新增使用量跨重试累加、LLM 预算闸超限跳过但机械 findings 保留、默认边界断言）：机械/agent 平面、自动止损与回滚（含 Windows junction）、LLM 证据脱敏与发现合并、越权修复拒绝、LLM 修复确认边界（autoConfirm false/true）、LLM 失败降级、`createHostLlmCaller` 走 `agentDefaultModel` + `ctx.llm.stream`；v1.3 新增运行期聚合与健康分、宿主事件哨兵（agent/error、request-error waterfall 必须调用 next()、compaction 错误、tools/result 错误、忽略 autofix_* 防递归）、prompt-inject/soul/AGENTS/旧插件证据、真实 import 冒烟抓出 `does-not-exist.js` 断链。
 - 真实环境实测（v1.2）：宿主 `0.3.0-rc.4`，`autofix_audit` 调 agent 默认模型 `deepseek-account/deepseek-flash`，约 39s 返回 6 条 LLM findings（含上下文窗口/熔断转移/预设冲突等语义问题）+ 6 条机械证据；LLM 提出的越权修复被校验层拒绝，合法修复进入计划等待确认。
 
 ## 十、已知边界
 
 - LLM 可给"审查结论 + 白名单修复建议 + `agent-repair` 代理修复（整个 agent 及其相关文件的文本编辑）"；边界仍在：路径限整个 agent 范围、凭据/二进制拒绝、JSON/YAML 可解析校验、确认后执行、备份+回滚。
-- LLM 结论可能出错（有 confidence 与 evidence 供人工/策略判断）；默认不自动执行 LLM 修复。
+- LLM 结论可能出错（有 confidence 与 evidence 供人工/策略判断）；`llm.autoConfirm` 默认 true 会按策略自动确认并执行置信度达标的小范围修复，`agent-repair` 的自动执行受上节硬护栏限制，全部动作先备份可回滚（设 `llm.autoConfirm:false` 可退回逐条确认）。
 - 机械层只看磁盘静态证据，看不到运行中的 Loader 树与真实 import 失败（需要更强的运行期自愈可配合社区 `dsh-plugin-doctor` 等）。
 - `deep:true` 的语法检查只做 `node --check`，不解析 ESM 导入链；入口最多 40 个、单个 10s 超时。
 - 多进程同写用目录锁互斥；进程崩溃留下的锁 2 分钟后可回收。

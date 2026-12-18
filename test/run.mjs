@@ -738,15 +738,65 @@ await checkAsync('token control: usage accumulates across retry attempts; call b
   assert.equal(stB.llm.maxCallsPerHour, 1);
   // 默认值边界：周期/缓存/预算/证据预算
   const nd = normalizeConfig({}).llm;
-  assert.equal(nd.maxCallsPerHour, 6);
-  assert.equal(nd.maxCallsPerDay, 30);
-  assert.equal(nd.maxEvidenceChars, 72000);
-  assert.equal(nd.maxTokens, 8192);
+  assert.equal(nd.maxCallsPerHour, 3);
+  assert.equal(nd.maxCallsPerDay, 20);
+  assert.equal(nd.maxEvidenceChars, 24000);
+  assert.equal(nd.maxTokens, 4096);
   assert.equal(nd.cacheMinutes, 150);
+  assert.equal(nd.maxTokensPerHour, 90000);
+  assert.equal(nd.maxTokensPerDay, 300000);
+  assert.equal(normalizeConfig({ llm: { maxTokensPerHour: 0 } }).llm.maxTokensPerHour, 0);
   assert.equal(normalizeConfig({}).intervalMinutes, 120);
   assert.equal(normalizeConfig({}).runtime.debounceMs, 8000);
 });
 
+
+await checkAsync('token efficiency: persistent cache across restart, incremental evidence and token budget hard gate', async () => {
+  const dDir = path.join(tmp, 'token-efficiency');
+  const dHome = path.join(dDir, 'dsh'); const dUser = path.join(dDir, 'userhome');
+  fs.mkdirSync(path.join(dHome, 'profiles', 'desktop'), { recursive: true });
+  write(path.join(dHome, 'profiles', 'desktop', 'package.json'), JSON.stringify({ name: 'desktop', dsh: { profile: { bundles: [] } } }, null, 2));
+  write(path.join(dHome, 'profiles', 'desktop', 'cordis.patch.yml'), '# ' + 'a'.repeat(6000) + '\n- id: demo\n  config:\n    enabled: true\n');
+  write(path.join(dHome, 'prompt-inject.md'), '规则行\n'.repeat(3000));
+  write(path.join(dHome, 'AGENTS.md'), 'x'.repeat(12000));
+  let calls = 0; const prompts = [];
+  const llmCall = async (req) => { calls += 1; prompts.push(req.prompt); return { ok: true, provider: 'p', model: 'm', text: '{"summary":"looks ok","health":"ok","findings":[]}', usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } }; };
+  const cfgD = { intervalMinutes: 0, watch: false, llm: { enabled: true, maxEvidenceChars: 24000, maxCallsPerHour: 20, maxCallsPerDay: 100, maxTokensPerHour: 100000, maxTokensPerDay: 100000, cacheMinutes: 150, maxTokens: 4096 } };
+  const sD1 = createService({ config: cfgD, overrides: { dshHome: dHome, homeDir: dUser }, logger: silent, llmCall });
+  const r1 = await sD1.audit({ profile: 'active' });
+  assert.equal(calls, 1);
+  assert.equal(r1.llm.ok, true);
+  assert.ok(r1.llm.evidenceChars <= 24000, 'evidence must honor 24k character budget, got ' + r1.llm.evidenceChars);
+  assert.ok(r1.llm.fullEvidenceChars <= 24000, 'large fixture should be capped, got ' + r1.llm.fullEvidenceChars);
+  assert.equal(sD1.status().llm.tokensLast24h, 120);
+  // 模拟重启：新的 service 实例应从磁盘 state.llmCache 命中，零 LLM 调用
+  const sD2 = createService({ config: cfgD, overrides: { dshHome: dHome, homeDir: dUser }, logger: silent, llmCall });
+  const r2 = await sD2.audit({ profile: 'active' });
+  assert.equal(calls, 1, 'persistent disk cache should survive service restart');
+  assert.equal(r2.llm.ok, true); assert.equal(r2.llm.cached, true);
+  // 只改一处：二轮应走增量块（只发变化块全文 + 未变块标签），而不是 24k 全量
+  write(path.join(dHome, 'profiles', 'desktop', 'cordis.patch.yml'), '# token delta probe\n' + '# ' + 'a'.repeat(6000) + '\n- id: demo\n  config:\n    enabled: true\n');
+  const r3 = await sD2.audit({ profile: 'active' });
+  assert.equal(calls, 2);
+  assert.equal(r3.llm.ok, true); assert.equal(r3.llm.cached, false);
+  assert.ok(r3.llm.evidenceChars < r1.llm.evidenceChars, `delta evidence should be smaller than full (${r3.llm.evidenceChars} vs ${r1.llm.evidenceChars})`);
+  assert.ok(prompts[1].includes('增量审查'), 'second prompt should be incremental');
+  assert.ok(prompts[1].includes('token delta probe'), 'changed block content must be sent');
+  assert.ok(r3.llm.evidenceSavedChars > 0);
+  console.log(`TOKEN_EFF fullEvidence=${r1.llm.fullEvidenceChars} deltaEvidence=${r3.llm.evidenceChars} saved=${r3.llm.evidenceSavedChars}`);
+  const stD = JSON.parse(fs.readFileSync(path.join(dHome, 'dsh-paladin', 'state.json'), 'utf8'));
+  assert.ok(stD.llmEvidenceHashes && Object.keys(stD.llmEvidenceHashes).length > 0, 'block hashes should persist');
+  assert.equal(stD.llmUsage.length, 2);
+  assert.equal(sD2.status().llm.tokensLastHour, 240);
+  // 真实 token 预算：当小时 token 已超限，即使调用次数还有余额也不得再调 LLM
+  const sD3 = createService({ config: { ...cfgD, llm: { ...cfgD.llm, maxTokensPerHour: 100 } }, overrides: { dshHome: dHome, homeDir: dUser }, logger: silent, llmCall });
+  write(path.join(dHome, 'profiles', 'desktop', 'cordis.patch.yml'), '# token budget probe 2\n' + '# ' + 'a'.repeat(6000) + '\n- id: demo\n  config:\n    enabled: true\n');
+  const r4 = await sD3.audit({ profile: 'active' });
+  assert.equal(calls, 2, 'token budget must stop extra LLM call');
+  assert.equal(r4.llm.ok, false); assert.equal(r4.llm.budgetExhausted, true);
+  assert.ok(String(r4.llm.reason).includes('tokens'));
+  assert.ok(r4.findings.length >= 0);
+});
 
 // ---------- v1.5: LLM 代理修复 agent-repair（覆盖整个 agent 及其相关文件） ----------
 const tmp5 = path.join(tmp, 'agent-repair-fixture');

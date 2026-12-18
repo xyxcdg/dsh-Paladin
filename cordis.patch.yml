@@ -13,11 +13,13 @@
           autoConfirm: true
           minConfidence: 0.85
           timeoutMs: 120000
-          maxTokens: 8192
-          maxEvidenceChars: 72000
+          maxTokens: 4096
+          maxEvidenceChars: 24000
           cacheMinutes: 150
-          maxCallsPerHour: 30
-          maxCallsPerDay: 300
+          maxCallsPerHour: 3
+          maxCallsPerDay: 20
+          maxTokensPerHour: 90000
+          maxTokensPerDay: 300000
           agentRepair: true
           agentRepairMaxFileBytes: 262144
         runtime:
