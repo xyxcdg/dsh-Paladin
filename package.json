@@ -1,6 +1,6 @@
 {
   "name": "dsh-paladin",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": false,
   "description": "dsh-Paladin：DeepSeek Harness 纯后端、LLM 驱动审查的自动修复插件。覆盖全 agent 平面与任务执行期故障，审查 → 分析 → 确认 → 执行 → 复核 → 回滚；自带 token 预算控制。",
   "keywords": ["deepseek-harness", "dsh", "plugin", "paladin", "autofix", "self-healing"],

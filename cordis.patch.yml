@@ -18,6 +18,8 @@
           cacheMinutes: 150
           maxCallsPerHour: 6
           maxCallsPerDay: 30
+          agentRepair: true
+          agentRepairMaxFileBytes: 262144
         runtime:
           enabled: true
           windowMinutes: 30

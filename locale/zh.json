@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "dsh-Paladin",
-    "description": "纯后端 LLM 驱动自愈插件 dsh-Paladin。文件变更监听 + 周期采集 DSH 全 agent 平面证据（profile、第三方插件、cordis.patch.yml、home 补丁、MCP、agent 预设、技能库、JSON 配置），审查结论由 agent 自己的默认 LLM 模型给出（宿主 ctx.llm.stream），机械规则只做证据与执行安全；LLM 提出的修复走白名单并在确认后执行，每次先备份、写后复核、可一键回滚。运行期哨兵监听任务执行中的 agent/模型/压缩/工具错误并触发 LLM 诊断与健康评分；覆盖 prompt-inject、soul、memories、AGENTS 指令与旧版 plugins，deep 模式做真实 import 冒烟。自带调用预算、长缓存与证据预算，平衡能力与 token 消耗；提供工具与 HTTP API，无前端界面。"
+    "description": "纯后端 LLM 驱动自愈插件 dsh-Paladin。文件变更监听 + 周期采集 DSH 全 agent 平面证据（profile、第三方插件、cordis.patch.yml、home 补丁、MCP、agent 预设、技能库、JSON 配置），审查结论由 agent 自己的默认 LLM 模型给出（宿主 ctx.llm.stream），机械规则只做证据与执行安全；LLM 提出的修复走白名单并在确认后执行，每次先备份、写后复核、可一键回滚。运行期哨兵监听任务执行中的 agent/模型/压缩/工具错误并触发 LLM 诊断与健康评分；覆盖 prompt-inject、soul、memories、AGENTS 指令与旧版 plugins，deep 模式做真实 import 冒烟。自带调用预算、长缓存与证据预算，平衡能力与 token 消耗；提供工具与 HTTP API，无前端界面。 v1.5 起 LLM 可通过 agent-repair 对整个 agent 及其相关文件做代理修复。"
   }
 }

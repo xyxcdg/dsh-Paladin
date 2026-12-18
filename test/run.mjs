@@ -747,6 +747,103 @@ await checkAsync('token control: usage accumulates across retry attempts; call b
   assert.equal(normalizeConfig({}).runtime.debounceMs, 8000);
 });
 
+
+// ---------- v1.5: LLM 代理修复 agent-repair（覆盖整个 agent 及其相关文件） ----------
+const tmp5 = path.join(tmp, 'agent-repair-fixture');
+const home5 = path.join(tmp5, 'dsh');
+const userHome5 = path.join(tmp5, 'userhome');
+const prompt5 = path.join(home5, 'prompt-inject.md');
+write(prompt5, '第一条规则：回答要简短。\n第二条规则：使用中文。\n');
+write(path.join(home5, 'soul', 'SOUL.md'), '# SOUL\n旧性格\n');
+write(path.join(home5, 'skills', 'demo-skill', 'SKILL.md'), '---\nname: demo-skill\ndescription: old desc\n---\n\n正文\n');
+write(path.join(home5, '.agent-presets', 'demo-preset', 'preset.yml'), 'name: demo-preset\n');
+write(path.join(home5, '.agent-presets', 'demo-preset', 'agent.cordis.yml'), '[]\n');
+const usSkill5 = path.join(userHome5, '.agents', 'skills', 'us-skill', 'SKILL.md');
+write(usSkill5, '---\nname: us-skill\ndescription: d\n---\n');
+write(path.join(home5, 'profiles', 'demo5', 'package.json'), JSON.stringify({ name: 'demo5', dsh: { profile: { bundles: [] } } }, null, 2));
+write(path.join(home5, '.credentials.yaml'), 'token: abc\n');
+write(path.join(home5, 'config5.json'), '{"a":1}\n');
+
+let rep5 = null;
+let svc5 = null;
+const llm5 = async () => ({
+  ok: true, provider: 'agent-default', model: 'fake-reviewer', finish: 'stop', usage: { inputTokens: 10, outputTokens: 5 },
+  text: JSON.stringify({
+    summary: 'agent-repair 审查', health: 'warning', findings: [
+      { severity: 'high', category: 'other', title: '提示词语义冲突', detail: '用 agent-repair 修提示词', evidence: [prompt5], confidence: 0.95,
+        repair: { rule: 'agent-repair', params: { file: prompt5, edits: [{ find: '第二条规则：使用中文。', replace: '第二条规则：使用简体中文。' }] }, description: 'LLM 代理修复提示词' } },
+      { severity: 'low', category: 'other', title: 'find 不唯一必须被拒', detail: 'x', evidence: [prompt5], confidence: 0.9,
+        repair: { rule: 'agent-repair', params: { file: prompt5, edits: [{ find: '规则', replace: '规 则' }] } } },
+      { severity: 'low', category: 'other', title: '凭据文件必须被拒', detail: 'x', evidence: ['.credentials.yaml'], confidence: 0.9,
+        repair: { rule: 'agent-repair', params: { file: path.join(home5, '.credentials.yaml'), edits: [{ find: 'token: abc', replace: 'token: xyz' }] } } },
+    ],
+  }),
+});
+
+await checkAsync('agent-repair: LLM 代理修复接受整个 agent 范围的文本修复，非法 edits 被拒', async () => {
+  svc5 = createService({ config: { intervalMinutes: 0, watch: false, llm: { enabled: true, autoConfirm: false, minConfidence: 0.85 } }, overrides: { dshHome: home5, homeDir: userHome5 }, logger: silent, llmCall: llm5 });
+  rep5 = await svc5.audit({ profile: 'active' });
+  assert.equal(rep5.llm.ok, true, JSON.stringify(rep5.llm).slice(0, 400));
+  const ok = rep5.findings.filter((f) => f.repair && f.repair.rule === 'agent-repair');
+  assert.equal(ok.length, 1, 'one accepted agent-repair expected, got ' + ok.length);
+  assert.equal(ok[0].repair.params.edits[0].replace, '第二条规则：使用简体中文。');
+  assert.equal(ok[0].repair.policyConfirmable, false);
+  const rej = rep5.findings.filter((f) => f.repairRejected);
+  assert.equal(rej.length, 2, JSON.stringify(rej.map((f) => f.repairRejected)));
+  assert.ok(rej.some((f) => String(f.repairRejected).includes('唯一命中')));
+  assert.ok(rej.some((f) => String(f.repairRejected).includes('凭据')));
+  // 覆盖整个 agent 及其相关文件：soul / skills / .agent-presets / ~/.agents 都通过校验
+  const env5 = svc5.env; const cfg5 = svc5.config.llm;
+  for (const [file, find, rep] of [
+    [path.join(home5, 'soul', 'SOUL.md'), '旧性格', '新性格'],
+    [path.join(home5, 'skills', 'demo-skill', 'SKILL.md'), 'old desc', 'new desc'],
+    [path.join(home5, '.agent-presets', 'demo-preset', 'preset.yml'), 'name: demo-preset', 'name: demo-preset2'],
+    [usSkill5, 'description: d', 'description: d2'],
+  ]) {
+    const vr = validateLlmRepair({ rule: 'agent-repair', params: { file, edits: [{ find, replace: rep }] } }, env5, { confidence: 0.9, cfg: cfg5 });
+    assert.equal(vr.ok, true, file + ' ' + JSON.stringify(vr));
+  }
+  const vrOff = validateLlmRepair({ rule: 'agent-repair', params: { file: prompt5, edits: [{ find: '第一条规则：回答要简短。', replace: 'x' }] } }, env5, { confidence: 0.9, cfg: { ...cfg5, agentRepair: false } });
+  assert.equal(vrOff.ok, false);
+  assert.ok(String(vrOff.reason).includes('关闭'));
+  const vrJson = validateLlmRepair({ rule: 'agent-repair', params: { file: path.join(home5, 'config5.json'), content: '{not json' } }, env5, { confidence: 0.9, cfg: cfg5 });
+  assert.equal(vrJson.ok, false);
+  assert.ok(String(vrJson.reason).includes('JSON'));
+  // 默认值：agentRepair 默认开启
+  assert.equal(normalizeConfig({}).llm.agentRepair, true);
+  assert.equal(normalizeConfig({}).llm.agentRepairMaxFileBytes, 262144);
+});
+
+await checkAsync('agent-repair: confirm→execute 应用 edits/content 并 rollback 原样恢复', async () => {
+  const beforePrompt = fs.readFileSync(prompt5);
+  const pl = await svc5.plan({ auditId: rep5.auditId });
+  assert.equal(pl.plan.actions.length, 1);
+  const a = pl.plan.actions[0];
+  assert.equal(a.rule, 'agent-repair'); assert.equal(a.source, 'llm');
+  assert.equal(a.risk, 'medium');
+  await svc5.confirm(pl.plan.planId, { approve: [a.id], by: 'test' });
+  const ex = await svc5.execute(pl.plan.planId, {});
+  assert.equal(ex.ok, true, JSON.stringify(ex).slice(0, 500));
+  assert.ok(fs.readFileSync(prompt5, 'utf8').includes('第二条规则：使用简体中文。'));
+  const rb = await svc5.rollback(pl.plan.planId, {});
+  assert.equal(rb.ok, true);
+  assert.equal(sha(fs.readFileSync(prompt5)), sha(beforePrompt));
+
+  // content 形态：整文件新内容
+  const soul5 = path.join(home5, 'soul', 'SOUL.md');
+  const vr = validateLlmRepair({ rule: 'agent-repair', params: { file: soul5, content: '# SOUL\n新性格\n' } }, svc5.env, { confidence: 0.9, cfg: svc5.config.llm });
+  assert.equal(vr.ok, true, JSON.stringify(vr));
+  const em = await import('../lib/executors.js');
+  const a2 = { rule: 'agent-repair', params: vr.repair.params };
+  assert.equal(em.preflightAction(a2, svc5.env).ok, true);
+  assert.equal(em.performAction(a2, svc5.env).ok, true);
+  assert.equal(fs.readFileSync(soul5, 'utf8'), '# SOUL\n新性格\n');
+  assert.equal(em.verifyAction(a2, svc5.env).ok, true);
+  assert.equal(em.preflightAction(a2, svc5.env).noop, true);
+  write(soul5, '# SOUL\n旧性格\n');
+});
+
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed. tmp=${tmp}`);
 if (failed.length === 0) {
