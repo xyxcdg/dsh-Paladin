@@ -21,7 +21,7 @@
 |---|---|---|
 | 审查 | `autofix_audit` / `POST /api/audit` | 采集证据（profile、第三方 bundle、cordis.patch.yml、home 补丁、MCP、agent 预设、技能库、JSON 配置、状态文件）→ 机械证据扫描 → 调 agent 默认 LLM 语义审查 → 合并、排序、生成 `auditId` 与完整报告 |
 | 分析 | `autofix_plan` / `POST /api/plan` | 把 finding 的 `repair` 变成动作：规则、风险（low/medium）、来源（llm/mechanical）、是否可策略确认、目标与参数；生成待确认计划 `planId`。同一批待办自动复用未完成计划，避免 watcher 触发时刷重复计划 |
-| 确认 | `autofix_confirm` / `POST /api/confirm` | 逐项 `approve`/`reject`。未确认的动作不执行。机械的 `low` 与确定性止损项可按策略自动确认；**LLM 提出的修复默认走策略自动确认**（`llm.autoConfirm:true` 且 `confidence ≥ minConfidence` → 自动确认执行；把 `llm.autoConfirm` 设 false 可回到逐条确认）；`engines.dsh` 不符这类"软风险"始终需显式确认 |
+| 确认 | `autofix_confirm` / `POST /api/confirm` | 逐项 `approve`/`reject`。未确认的动作不执行。机械的 `low` 与确定性止损项可按策略自动确认；**LLM 提出的修复默认走策略自动确认**（`llm.autoConfirm:true` 且 `confidence ≥ minConfidence` → 自动确认执行；把 `llm.autoConfirm` 设 false 可回到逐条确认）；`engines.dsh` 不符这类"软风险"始终需显式确认。**agent-repair 自动确认硬护栏**：仅配置文件（.yml/.yaml/.json）的 1~3 条小 edits（≤4000 字符）可自动确认，prompt-inject/soul/记忆/技能/预设等语义文件与整文件 `content` 重写必须显式确认 |
 | 执行 | `autofix_execute` / `POST /api/execute` | 只跑已确认且未完成动作：执行前按当前磁盘重新校验 → 备份原文件到 `DSH_HOME/dsh-paladin/backups/<planId>/` → 原子写入 → 写后验证；验证失败自动还原该动作；最后重跑审查给出残余问题。`dryRun:true` 只预演不写盘 |
 | 回滚 | `autofix_rollback` / `POST /api/rollback` | 按执行时备份倒序恢复并校验 SHA256 / 符号链接目标；执行后文件又被改过则报 `conflict`，`force:true` 才覆盖。损坏技能/预设清单、悬空 junction、追加的补丁行都能原字节回滚 |
 
@@ -40,7 +40,7 @@
 | `dedupe-bundles` | `{file}`（profile 的 package.json） | bundles 保序去重 | low |
 | `agent-repair` | `{file, edits:[{find,replace}]}` 或 `{file, content}` | **LLM 代理修复（v1.5）**：对整个 agent 及其相关文件做任意文本编辑（prompt-inject.md、soul、memories、skills、.agent-presets、profiles、cordis.patch.yml、AGENTS.md/CLAUDE.md、plugins、~/.agents）；edits 的 find 须唯一命中；改 JSON/YAML 后仍须可解析 | medium |
 
-v1.5 起，此类语义修复（模型路由/窗口参数/上下文压缩策略语义冲突、prompt 冲突、记忆/技能/预设文本自相矛盾等）可直接用 `agent-repair` 给出精确编辑：**整个 agent 及其相关文件**的文本都在覆盖范围。约束不放松：edits 的 find 必须唯一命中、改后 JSON/YAML 必须可解析、凭据/二进制文件拒绝、执行前需确认（`llm.autoConfirm:true` 且 `confidence ≥ minConfidence` 才可策略自动确认）、每次先备份且可回滚。
+v1.5 起，此类语义修复（模型路由/窗口参数/上下文压缩策略语义冲突、prompt 冲突、记忆/技能/预设文本自相矛盾等）可直接用 `agent-repair` 给出精确编辑：**整个 agent 及其相关文件**的文本都在覆盖范围。约束不放松：edits 的 find 必须唯一命中、改后 JSON/YAML 必须可解析、凭据/二进制文件拒绝、执行前需确认（`llm.autoConfirm:true` 且 `confidence ≥ minConfidence` 才可策略自动确认；且自动确认只对配置文件的小 edits 开放，提示词/人格/技能/预设与整文件 `content` 重写必须显式确认）、每次先备份且可回滚。
 
 ## 四、机械证据规则（仅作证据与确定性止损）
 
@@ -85,7 +85,7 @@ v1.5 起，此类语义修复（模型路由/窗口参数/上下文压缩策略�
           maxCallsPerDay: 300          # LLM 调用硬预算/24h
           agentRepair: true            # v1.5：允许 LLM 代理修复（agent-repair，覆盖整个 agent 及其相关文件）
           agentRepairMaxFileBytes: 262144 # 单个被代理修复文件的大小上限（字节）
-          autoConfirm: true            # 默认 true：置信度达标的 LLM 修复自动确认执行（设 false 回到逐条确认）
+          autoConfirm: true            # 默认 true：置信度达标的 LLM 修复自动确认执行（设 false 回到逐条确认；agent-repair 仅配置文件小 edits 可自动）
           minConfidence: 0.8           # autoConfirm 的最低置信度（部署配置里为 0.85）
           includeLogs: false
         runtime:
@@ -101,7 +101,7 @@ v1.5 起，此类语义修复（模型路由/窗口参数/上下文压缩策略�
 **自动确认边界**
 - 机械 `low`（去 BOM、去重）与机械确定性止损（引用缺失包的补丁行、缺失脚本的 MCP 行、损坏技能/预设清单、悬空链接、从有效备份恢复）：`autoConfirmLow`/`autoConfirmContainment` 为真时自动确认执行。
 - 机械软风险（`engines.dsh` 不含当前宿主）：显式确认。
-- LLM 提出的修复：默认 `llm.autoConfirm:true`，`confidence ≥ llm.minConfidence` 时走策略自动确认并执行（整条链 audit→plan→confirm→execute 自动完成）；设 `llm.autoConfirm:false` 则回到逐条显式确认。
+- LLM 提出的修复：默认 `llm.autoConfirm:true`，`confidence ≥ llm.minConfidence` 时走策略自动确认并执行（整条链 audit→plan→confirm→execute 自动完成）；设 `llm.autoConfirm:false` 则回到逐条显式确认。`agent-repair` 另有硬护栏：只有 `.yml/.yaml/.json` 配置文件的 1~3 条小 `edits`（≤4000 字符）可自动确认；`prompt-inject.md`、soul、记忆、技能、预设等语义/人格文件与整文件 `content` 重写**永不自动确认**，必须 `autofix_confirm`（此护栏在 `llm.autoConfirm:true` 下同样生效）。
 
 ## 六、自动化触发
 

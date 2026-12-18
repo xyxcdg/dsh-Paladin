@@ -814,6 +814,15 @@ await checkAsync('agent-repair: LLM 代理修复接受整个 agent 范围的文�
   assert.equal(normalizeConfig({}).llm.agentRepairMaxFileBytes, 262144);
   assert.equal(normalizeConfig({}).llm.autoConfirm, true);
   assert.equal(normalizeConfig({ llm: { autoConfirm: false } }).llm.autoConfirm, false);
+  // autoConfirm 安全护栏：提示词文件与整文件 content 永不自动确认；只有配置文件的小 edits 可自动确认
+  const cfgAuto5 = { ...cfg5, autoConfirm: true, minConfidence: 0.8 };
+  const vrPromptAuto = validateLlmRepair({ rule: 'agent-repair', params: { file: prompt5, edits: [{ find: '第一条规则：回答要简短。', replace: '第一条规则：回答要简洁。' }] } }, env5, { confidence: 0.99, cfg: cfgAuto5 });
+  assert.equal(vrPromptAuto.ok, true); assert.equal(vrPromptAuto.repair.policyConfirmable, false, '提示词文件不可自动确认');
+  const vrContentAuto = validateLlmRepair({ rule: 'agent-repair', params: { file: path.join(home5, 'config5.json'), content: '{"a":2}\n' } }, env5, { confidence: 0.99, cfg: cfgAuto5 });
+  assert.equal(vrContentAuto.ok, true); assert.equal(vrContentAuto.repair.policyConfirmable, false, '整文件 content 不可自动确认');
+  const cfgFile5 = path.join(home5, 'profiles', 'demo5', 'cordis.patch.yml'); write(cfgFile5, 'mode: a\n');
+  const vrCfgAuto = validateLlmRepair({ rule: 'agent-repair', params: { file: cfgFile5, edits: [{ find: 'mode: a', replace: 'mode: b' }] } }, env5, { confidence: 0.9, cfg: cfgAuto5 });
+  assert.equal(vrCfgAuto.ok, true); assert.equal(vrCfgAuto.repair.policyConfirmable, true, '配置文件小 edits 可自动确认');
 });
 
 await checkAsync('agent-repair: confirm→execute 应用 edits/content 并 rollback 原样恢复', async () => {
