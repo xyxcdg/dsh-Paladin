@@ -7,12 +7,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createService, normalizeConfig } from './lib/service.js';
 import { createHostLlmCaller } from './lib/llm-review.js';
-import { createRuntimeGuard, analyzeRuntimeEvents } from './lib/runtime-guard.js';
+import { createRuntimeGuard, analyzeRuntimeEvents, runtimeAuditDelayMs } from './lib/runtime-guard.js';
 import { toolDefinitions } from './lib/tools.js';
 import { createHandler } from './lib/http.js';
 
 export const name = 'dsh-paladin';
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 
 function resilientMount(ctx, kind, build) {
   const warn = (tag, e) => { try { console.warn(`[dsh-paladin] [${kind}] ${tag}: ${String((e && e.message) || e)}`); } catch { /* ignore */ } };
@@ -75,6 +75,7 @@ export function apply(ctx, config = {}) {
         let running = false;
         let queued = false;
         let runtimeDebounce = null;
+        let lastRuntimeAuditAt = 0;
         let runtimeGuard = null;
         const watchers = [];
 
@@ -185,11 +186,17 @@ export function apply(ctx, config = {}) {
                 try { analysis = analyzeRuntimeEvents(recentEvents || [_ev], cfg.runtime); } catch { analysis = null; }
                 if (!analysis || analysis.findings.length === 0) return;
                 if (!runtimeDebounce) {
+                  const runtimeMinMs = Math.max(0, Number(cfg.runtime.minIntervalMinutes) || 0) * 60000;
+                  const delayMs = runtimeAuditDelayMs({
+                    lastRunAt: lastRuntimeAuditAt, minIntervalMs: runtimeMinMs,
+                    debounceMs: Math.max(1000, cfg.runtime.debounceMs || 6000), now: Date.now(),
+                  });
                   runtimeDebounce = setTimeout(() => {
                     runtimeDebounce = null;
+                    lastRuntimeAuditAt = Date.now();
                     service.log('info', 'runtime threshold crossed → schedule LLM diagnosis');
                     tick('runtime');
-                  }, Math.max(1000, cfg.runtime.debounceMs || 6000));
+                  }, delayMs);
                   if (runtimeDebounce.unref) runtimeDebounce.unref();
                 }
               },

@@ -9,11 +9,11 @@ import path from 'node:path';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createService, normalizeConfig } from '../lib/service.js';
+import { createService, normalizeConfig, llmBudgetSnapshot, llmFailureBackoffMs } from '../lib/service.js';
 import { toolDefinitions } from '../lib/tools.js';
 import { createHandler } from '../lib/http.js';
-import { createHostLlmCaller, parseLlmJson, validateLlmRepair } from '../lib/llm-review.js';
-import { analyzeRuntimeEvents, computeHealth, createRuntimeGuard, runtimeSignature } from '../lib/runtime-guard.js';
+import { createHostLlmCaller, parseLlmJson, validateLlmRepair, classifyLlmErrorText } from '../lib/llm-review.js';
+import { analyzeRuntimeEvents, computeHealth, createRuntimeGuard, runtimeSignature, runtimeAuditDelayMs } from '../lib/runtime-guard.js';
 
 const results = [];
 function check(name, fn) {
@@ -902,6 +902,104 @@ await checkAsync('agent-repair: confirm→execute 应用 edits/content 并 rollb
   assert.equal(em.verifyAction(a2, svc5.env).ok, true);
   assert.equal(em.preflightAction(a2, svc5.env).noop, true);
   write(soul5, '# SOUL\n旧性格\n');
+});
+
+await checkAsync('v1.6.0: upstream error text classified, no useless retry, failure backoff persisted', async () => {
+  assert.equal(normalizeConfig({}).planTtlHours, 48);
+  assert.equal(normalizeConfig({}).llm.failureBackoffMinutes, 15);
+  assert.equal(normalizeConfig({}).runtime.minIntervalMinutes, 15);
+  assert.equal(classifyLlmErrorText('Gateway reported a user or credential error').kind, 'credential');
+  assert.equal(classifyLlmErrorText('plain nonsense that is not json'), null);
+  const base = Date.now();
+  const budget = llmBudgetSnapshot({ llmCallTimes: [base - 3500000, base - 1000000], llmUsage: [] }, { maxCallsPerHour: 2, maxCallsPerDay: 20, maxTokensPerHour: 0, maxTokensPerDay: 0 }, base);
+  assert.equal(budget.exhausted, true);
+  assert.equal(budget.hourCalls, 2);
+  const retryMs = Date.parse(budget.retryAt);
+  assert.ok(retryMs > base + 100000 && retryMs < base + 130000, String(budget.retryAt));
+  assert.equal(llmFailureBackoffMs({ failureBackoffMinutes: 15 }, 1, 'Gateway reported a user or credential error'), 30 * 60000);
+  assert.equal(llmFailureBackoffMs({ failureBackoffMinutes: 15 }, 2, 'invalid json'), 30 * 60000);
+  const t = 1000000;
+  assert.equal(runtimeAuditDelayMs({ lastRunAt: t - 60000, minIntervalMs: 15 * 60000, debounceMs: 8000, now: t }), 14 * 60000);
+  assert.equal(runtimeAuditDelayMs({ lastRunAt: 0, minIntervalMs: 15 * 60000, debounceMs: 8000, now: t }), 8000);
+
+  const tmpErr = path.join(tmp, 'llm-error-fixture');
+  const homeErr = path.join(tmpErr, 'dsh');
+  const demoErr = path.join(homeErr, 'profiles', 'demo');
+  write(path.join(demoErr, 'package.json'), JSON.stringify({ name: 'demo', dsh: { profile: { bundles: [] } } }, null, 2));
+  let errCalls = 0;
+  const svcErr = createService({
+    config: { intervalMinutes: 0, watch: false, llm: { enabled: true, failureBackoffMinutes: 15 } },
+    overrides: { dshHome: homeErr, homeDir: path.join(tmpErr, 'user') },
+    logger: silent,
+    llmCall: async () => {
+      errCalls += 1;
+      return {
+        ok: true, provider: 'magpie', model: 'group/group', finish: 'stop',
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        text: 'Gateway reported a user or credential error',
+      };
+    },
+  });
+  const er1 = await svcErr.audit({ profile: 'active' });
+  assert.equal(errCalls, 1, 'credential error text must not be retried');
+  assert.equal(er1.llm.ok, false);
+  assert.equal(er1.llm.failureKind, 'credential');
+  assert.ok(String(er1.llm.error).includes('上游返回错误文本'), er1.llm.error);
+  assert.ok(!String(er1.llm.error).includes('不是合法 JSON'), er1.llm.error);
+  assert.ok(er1.llm.retryAfter);
+  const stErr = svcErr.status();
+  assert.equal(stErr.llm.callsLastHour, 1);
+  assert.equal(stErr.llm.failureStreak, 1);
+  assert.ok(String(stErr.llm.lastError).includes('Gateway reported'));
+  assert.ok(stErr.llm.backoffUntil);
+  const er2 = await svcErr.audit({ profile: 'active' });
+  assert.equal(errCalls, 1, 'failure backoff must skip a repeated call');
+  assert.equal(er2.llm.skipped, true);
+  assert.equal(er2.llm.failureBackoff, true);
+  assert.ok(er2.llm.retryAfter);
+});
+
+await checkAsync('v1.6.0: reject-only confirm stays rejected; stale awaiting plans expire on next plan', async () => {
+  const tmpPlan = path.join(tmp, 'plan-expiry-fixture');
+  const homePlan = path.join(tmpPlan, 'dsh');
+  const demoPlan = path.join(homePlan, 'profiles', 'demo');
+  const badBundle = path.join(demoPlan, 'node_modules', 'bad-bundle');
+  write(path.join(badBundle, 'package.json'), JSON.stringify({
+    name: 'bad-bundle', version: '1.0.0', type: 'module', main: 'index.js',
+    engines: { dsh: '>=9.0.0-0' }, dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }, null, 2));
+  write(path.join(badBundle, 'index.js'), 'export function apply() {}\n');
+  write(path.join(badBundle, 'cordis.patch.yml'), '- insert:\n    - id: bad-row\n      name: bad-bundle\n');
+  write(path.join(demoPlan, 'package.json'), JSON.stringify({
+    name: 'demo', dependencies: { 'bad-bundle': 'file:./node_modules/bad-bundle' },
+    dsh: { profile: { bundles: ['bad-bundle'] } },
+  }, null, 2));
+  const svcPlan = createService({
+    config: { intervalMinutes: 0, watch: false, planTtlHours: 24, llm: { enabled: false } },
+    overrides: { dshHome: homePlan, homeDir: path.join(tmpPlan, 'user') },
+    logger: silent,
+  });
+  const p1 = await svcPlan.plan({ profile: 'active' });
+  assert.equal(p1.ok, true);
+  assert.ok(p1.plan.actions.length >= 1, JSON.stringify(p1.plan).slice(0, 500));
+  const a0 = p1.plan.actions.find((a) => a.rule === 'remove-bundle-ref') || p1.plan.actions[0];
+  const c1 = await svcPlan.confirm(p1.plan.planId, { reject: p1.plan.actions.map((a) => a.id), by: 'test' });
+  assert.equal(c1.ok, true);
+  assert.equal(c1.plan.status, 'rejected');
+  assert.equal(c1.plan.approved.length, 0, 'reject-only call must not implicitly approve anything');
+  assert.ok(c1.plan.rejected.includes(a0.id));
+  const p2 = await svcPlan.plan({ profile: 'active' });
+  assert.equal(p2.plan.status, 'awaiting_confirmation');
+  const stateFile = path.join(homePlan, 'dsh-paladin', 'state.json');
+  const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  st.plans[p2.plan.planId].createdAt = '2020-01-01T00:00:00.000Z';
+  write(stateFile, JSON.stringify(st, null, 2));
+  write(path.join(homePlan, 'dsh-paladin', 'reports', 'clean.json'), JSON.stringify({ auditId: 'clean', findings: [], summary: { total: 0 } }));
+  const p3 = await svcPlan.plan({ auditId: 'clean' });
+  assert.equal(p3.plan.status, 'nothing_to_fix');
+  const stAfter = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(stAfter.plans[p2.plan.planId].status, 'expired');
+  assert.equal(stAfter.plans[p1.plan.planId].status, 'rejected');
 });
 
 

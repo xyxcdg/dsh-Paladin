@@ -8,6 +8,7 @@
         watch: true
         debounceMs: 3000
         deep: false
+        planTtlHours: 48
         llm:
           enabled: true
           autoConfirm: true
@@ -20,6 +21,7 @@
           maxCallsPerDay: 20
           maxTokensPerHour: 90000
           maxTokensPerDay: 300000
+          failureBackoffMinutes: 15
           agentRepair: true
           agentRepairMaxFileBytes: 262144
         runtime:
@@ -28,3 +30,4 @@
           toolErrorThreshold: 3
           requestErrorThreshold: 3
           debounceMs: 8000
+          minIntervalMinutes: 15
