@@ -1,4 +1,4 @@
-# dsh-Paladin v1.6.0
+# dsh-Paladin v1.6.1
 
 **dsh-Paladin** — 纯后端、**LLM 驱动审查**的 DeepSeek Harness 自愈插件：**审查 → 分析 → 确认 → 执行 → 复核 → 回滚**。没有前端界面、没有 client 半，只有 6 个宿主工具、`/dsh-autofix` HTTP API（沿用旧路径保证兼容）、后台周期任务与文件变更监听。
 
