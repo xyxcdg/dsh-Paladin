@@ -103,6 +103,16 @@ for (const [k, v] of snapshot()) before.set(k, v);
 const cfg = normalizeConfig({ intervalMinutes: 0, autoConfirmLow: false, deep: false, startupDelaySeconds: 0 });
 const svc = createService({ config: cfg, overrides: { dshHome: home, homeDir: fakeUserHome }, logger: { info() {}, warn() {}, error() {} } });
 
+// 兼容豁免夹具必须指向「真实宿主版本」：写死 0.3.0-rc.4 时，宿主升到 0.4.x 后这条豁免会变成 stale，
+// @vendor/exempt 于是被当成 engine-mismatch 并从 bundles 移除，连带 execute 断言一起失败。
+const hostVer = svc.env.hostVersion || '0.0.0';
+const compatFixture = path.join(demo, 'compatibility.json');
+write(compatFixture, JSON.stringify({
+  '@vendor/old@1.2.0': [hostVer === '0.2.2-rc.5' ? '0.0.0-stale' : '0.2.2-rc.5'],
+  '@vendor/exempt@0.9.0': [hostVer],
+}, null, 2));
+before.set(compatFixture, sha(fs.readFileSync(compatFixture)));
+
 await checkAsync('host libs (yaml/semver) available under host runtime', async () => {
   console.log('  env.hostVersion=', svc.env.hostVersion, 'yaml=', !!svc.env.yaml, 'semver=', !!svc.env.semver, 'warnings=', svc.env.libWarnings.join(' | '));
   // 若用系统 node 跑，可能读不到 asar；用 Electron-as-node 应全部可用
