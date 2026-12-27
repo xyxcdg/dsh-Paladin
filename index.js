@@ -14,7 +14,7 @@ import { createHandler } from './lib/http.js';
 import { isVolatileWatchName } from './lib/util.js';
 
 export const name = 'dsh-paladin';
-export const VERSION = '1.6.2';
+export const VERSION = '1.7.0';
 
 function resilientMount(ctx, kind, build) {
   const warn = (tag, e) => { try { console.warn(`[dsh-paladin] [${kind}] ${tag}: ${String((e && e.message) || e)}`); } catch { /* ignore */ } };
