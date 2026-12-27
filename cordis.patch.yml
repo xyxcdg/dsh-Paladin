@@ -6,6 +6,7 @@
         autoConfirmLow: true
         autoConfirmContainment: true
         watch: true
+        watchMinIntervalMinutes: 10
         debounceMs: 3000
         deep: false
         planTtlHours: 48
@@ -17,10 +18,10 @@
           maxTokens: 4096
           maxEvidenceChars: 24000
           cacheMinutes: 150
-          maxCallsPerHour: 3
-          maxCallsPerDay: 20
-          maxTokensPerHour: 90000
-          maxTokensPerDay: 300000
+          maxCallsPerHour: 4
+          maxCallsPerDay: 40
+          maxTokensPerHour: 150000
+          maxTokensPerDay: 600000
           failureBackoffMinutes: 15
           agentRepair: true
           agentRepairMaxFileBytes: 262144

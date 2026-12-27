@@ -1,4 +1,4 @@
-# dsh-Paladin v1.6.1
+# dsh-Paladin v1.6.2
 
 **dsh-Paladin** — 纯后端、**LLM 驱动审查**的 DeepSeek Harness 自愈插件：**审查 → 分析 → 确认 → 执行 → 复核 → 回滚**。没有前端界面、没有 client 半，只有 6 个宿主工具、`/dsh-autofix` HTTP API（沿用旧路径保证兼容）、后台周期任务与文件变更监听。
 
@@ -112,6 +112,7 @@ v1.5 起，此类语义修复（模型路由/窗口参数/上下文压缩策略�
 
 - 启动延迟 45s 首次 `auto()`；之后每 `intervalMinutes` 一次。
 - `watch:true` 时监听：`profiles/*` 目录（`package.json`/`cordis.patch.yml`/`compatibility.json` 变化）、`profiles/*/node_modules`（安装/删除 bundle）、`DSH_HOME/cordis.patch.yml`、`DSH_HOME/.agent-presets`（递归）、`DSH_HOME/skills` 与 `~/.agents/skills`（递归，新增/删除/编辑技能即触发）。防抖 3s，运行中再触发会排队合并；不监听 `dsh-paladin` 自身状态目录（自写后另有 90s 回声屏蔽）。
+- v1.6.2：watch 触发审计加「噪声过滤 + 最小间隔节流」——递归 watcher 跳过高频噪声文件（`.failures.json`、`*.log/*.tmp/*.lock/*.jsonl/*.pid`、`logs/`、`node_modules/` 子路径，另可用 `watchIgnore` 追加片段），并把 watch 触发的自动审计限制为最多每 `watchMinIntervalMinutes`（默认 10）分钟一次；间隔内的变更合并为一次延后审计（不丢弃），压住 DSH 自身高频写入（技能失败记录、会话缓存、日志）造成的审计风暴。`normalizeConfig` 新增 `watchMinIntervalMinutes`、`watchIgnore`。默认 LLM 预算上调为 4 次/小时、40 次/24h、150000/600000 token（硬闸逻辑不变）。
 - 后台 `auto()` = 审查（含 LLM）→ 分析 → 策略确认 → 执行 → 复核；不满足策略的动作留在计划里等 `autofix_confirm`。
 - v1.6：待确认计划不再无限累积——`plan()` 生成新计划时把超过 `planTtlHours`（默认 48 小时）且无已批准动作的旧 `awaiting_confirmation` 计划标为 `expired`（原文/历史保留；若问题仍在，下一次审查会重新生成新计划）；`autofix_confirm` 仅传 `reject` 时不再隐式默认批准全部动作（修复旧语义下 `{reject:[...]}` 会清空批准与拒绝集合的 bug），`all:false` 同样生效。
 

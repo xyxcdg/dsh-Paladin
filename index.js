@@ -8,11 +8,13 @@ import path from 'node:path';
 import { createService, normalizeConfig } from './lib/service.js';
 import { createHostLlmCaller } from './lib/llm-review.js';
 import { createRuntimeGuard, analyzeRuntimeEvents, runtimeAuditDelayMs } from './lib/runtime-guard.js';
+import { watchAuditDelayMs } from './lib/runtime-guard.js';
 import { toolDefinitions } from './lib/tools.js';
 import { createHandler } from './lib/http.js';
+import { isVolatileWatchName } from './lib/util.js';
 
 export const name = 'dsh-paladin';
-export const VERSION = '1.6.1';
+export const VERSION = '1.6.2';
 
 function resilientMount(ctx, kind, build) {
   const warn = (tag, e) => { try { console.warn(`[dsh-paladin] [${kind}] ${tag}: ${String((e && e.message) || e)}`); } catch { /* ignore */ } };
@@ -76,6 +78,8 @@ export function apply(ctx, config = {}) {
         let queued = false;
         let runtimeDebounce = null;
         let lastRuntimeAuditAt = 0;
+        let deferred = null;
+        let lastAuditAt = 0;
         let runtimeGuard = null;
         const watchers = [];
 
@@ -93,6 +97,7 @@ export function apply(ctx, config = {}) {
                 service.log('warn', `auto(${tag}) 失败: ${String((e && e.message) || e)}`);
               }
             } while (queued && !stopped);
+            lastAuditAt = Date.now();
           } finally { running = false; }
         };
 
@@ -106,6 +111,24 @@ export function apply(ctx, config = {}) {
               return;
             }
           } catch { /* ignore */ }
+          // watch 触发节流：DSH 自身高频写入（会话缓存/日志/技能失败记录等）会让变更事件成串，
+          // 保证 watch 触发的审计最多每 watchMinIntervalMinutes 一次；间隔内的变更合并成一次延后审计（不丢弃）。
+          const minMs = Math.max(0, Number(cfg.watchMinIntervalMinutes) || 0) * 60000;
+          const waitMs = watchAuditDelayMs({ lastRunAt: lastAuditAt, minIntervalMs: minMs, now: Date.now() });
+          if (waitMs > 0) {
+            if (debounce) { clearTimeout(debounce); debounce = null; }
+            if (!deferred) {
+              deferred = setTimeout(() => {
+                deferred = null;
+                lastAuditAt = Date.now();
+                service.log('info', `deferred watch audit (${String(reason).slice(0, 80)}) → tick`);
+                tick('watch');
+              }, waitMs);
+              if (deferred.unref) deferred.unref();
+              service.log('info', `watch throttle: merge change (${String(reason).slice(0, 80)}) → audit in ${Math.round(waitMs / 1000)}s`);
+            }
+            return;
+          }
           if (debounce) clearTimeout(debounce);
           debounce = setTimeout(() => {
             debounce = null;
@@ -127,11 +150,20 @@ export function apply(ctx, config = {}) {
         if (cfg.watch) {
           const D = service.env.dshHome;
           const HOME = service.env.homeDir;
+          const ignoreWatchName = (name) => {
+            const s = String(name || '');
+            if (!s) return false;
+            if (isVolatileWatchName(s)) return true; // 噪声文件不作为配置变更触发审计
+            for (const pat of cfg.watchIgnore || []) { if (pat && s.includes(pat)) return true; }
+            return false;
+          };
           const watchPath = (p, opts = {}) => {
             try {
               if (!fs.existsSync(p)) return;
               const w = fs.watch(p, { persistent: false, ...opts }, (event, filename) => {
-                scheduleWatch(`${path.basename(p)}${filename ? `/${filename}` : ''}`);
+                const name = String(filename || '');
+                if (ignoreWatchName(name)) return; // 噪声文件不作为配置变更触发审计
+                scheduleWatch(`${path.basename(p)}${name ? `/${name}` : ''}`);
               });
               w.on('error', () => { /* 忽略单目录 watcher 错误 */ });
               watchers.push(w);
@@ -212,6 +244,7 @@ export function apply(ctx, config = {}) {
           if (initial) clearTimeout(initial);
           if (interval) clearInterval(interval);
           if (debounce) clearTimeout(debounce);
+          if (deferred) clearTimeout(deferred);
           if (runtimeDebounce) clearTimeout(runtimeDebounce);
           if (runtimeGuard) { try { runtimeGuard.stop(); } catch { /* ignore */ } }
           for (const w of watchers) { try { w.close(); } catch { /* ignore */ } }
